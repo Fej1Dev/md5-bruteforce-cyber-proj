@@ -1,112 +1,197 @@
 import select
 import socket
 import string
-import math
 import json
 from collections.abc import Buffer
-from collections import deque
-Host="127.0.0.1"
-Port=12345
+from collections import deque, defaultdict
+
 class ChatServer:
-    def __init__(self, port,letters=string.ascii_letters,hashh="",Length=5):
+    EMPTY_MESSAGE_BYTES = b""
+    def __init__(self, port, letters=string.ascii_letters, hashh="", length=5):
+        if length <= 0:
+            raise ValueError("Password length must be positive")
+
+        if not letters:
+            raise ValueError("Character set cannot be empty")
+
         self.port = port
         self.server_socket = socket.socket()
         self.server_socket.bind(('', port))
         self.server_socket.listen()
-        self.clients = []
-        self.letters=letters
-        self.counter=0
-        self.hashh=hashh
-        self.length=Length #אורך הסיסמה
+        self.clients: list[socket.socket] = []
+        self.workless_clients: set[socket.socket] = set()
+        self.letters = letters
+        self.counter = 0
+        self.hashh = hashh
+        self.length = length #Password Length
         self.packets = 10
         self.message_queue = deque()
         self.first = 0
-        self.modulo = 0
+        self.client_message_cache: dict[socket.socket, bytes] = {}
+        self.EMPTY_MESSAGE_BYTES = json.dumps(self.create_message_dict("", 0, "", 0, 0)).encode()
 
+        self.result = ""
 
-    def run(self):
+    def run(self) -> str:        
         while True:
-            #message=self.get_message()
-            readable,_,_ = select.select([self.server_socket] + self.clients, [], [])
-            for socket in readable:
-                if socket is self.server_socket:
-
+            readable, _, _ = select.select([self.server_socket] + self.clients, [], [])
+            for sock in readable:
+                if sock is self.server_socket:
                     self.accept_client()
                 else:
-                    self.handle_client(socket)
+                    self.handle_client_message(sock)
+
+                if self.result:
+                    return self.return_result()
+
+            self.put_clients_to_work()
+
+            if self.is_finished():
+                return self.return_result()
+
+    def return_result(self) -> str:
+        for s in list(self.clients):
+            self.remove_client(s)
+        
+        self.server_socket.close()
+        return self.result
+            
     def accept_client(self):
         client_socket, address = self.server_socket.accept()
         self.clients.append(client_socket)
+        self.workless_clients.add(client_socket)
         print(get_pretty_address(address) + " Connected")
-    def handle_client(self, client_socket):
-        while:
-        
-    def get_message(self):
-        if(self.counter<=len(self.letters)):
-            self.counter=+1
-            return [self.letters,self.length,self.hashh,self.letters[self.counter-1]]
-        else:
-            return [0,0,0,0]
 
-    # is this really needed? maybe for a later version
-    # def broadcast(self, message):
-    #     for client in list(self.clients):
-    #         if client in self.names:
-    #             self.send_to(client, message)
-
-    def send_bytes_to_client(self, client_socket: socket.socket, bytes: Buffer):
+    def handle_client_message(self, client_socket: socket.socket):
         try:
-            client_socket.send(bytes)
-        except OSError:
+            rcv = client_socket.recv(1024)
+
+            if not rcv:
+                self.remove_client(client_socket)
+                return
+            
+            cache = self.client_message_cache.get(client_socket)
+
+            if cache is None:
+                self.remove_client(client_socket)
+                return
+
+            client_result_dict: dict = json.loads(rcv)
+            if not isinstance(client_result_dict, dict):
+                self.remove_client(client_socket)
+                return
+            if "result" not in client_result_dict:
+                self.remove_client(client_socket)
+                return
+            
+            client_result = client_result_dict.get("result", "")
+
+            if not isinstance(client_result, str):
+                self.remove_client(client_socket)
+                return
+
+            if client_result:
+                self.result = client_result
+
+            self.client_message_cache.pop(client_socket)
+
+            self.workless_clients.add(client_socket)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             self.remove_client(client_socket)
 
-    def remove_client(self, client_socket: socket.socket):
-        try:
-            self.clients.remove(client_socket)
-            print(get_pretty_ip(client_socket) + " has disconnected")
-        except ValueError:
-            print(get_pretty_ip(client_socket) + " has already been disconnected")
+    def put_clients_to_work(self):
+        if self.result:
+            return
 
-    def calculate_a(self):
-        if len(self.clients) == 0:
-            return 0
-        return (math.pow(len(self.letters),self.length))/(len(self.clients)*self.packets)
+        for client_socket in list(self.workless_clients): # we wrap the set so we can call self.workless_clients.remove(client_socket)
+            message = self.create_message()
+            if message == self.EMPTY_MESSAGE_BYTES:
+                continue
+            
+            try:
+                client_socket.sendall(message)
+                self.client_message_cache[client_socket] = message
+                self.workless_clients.remove(client_socket)
+            except OSError:
+                self.message_queue.appendleft(message)
+                self.remove_client(client_socket)
+
+    def remove_client(self, client_socket: socket.socket):
+        self.workless_clients.discard(client_socket)
+        if client_socket not in self.clients:
+            return
     
-    def create_message(self):
-        message = self.message_queue.popleft()
-        if message == None:
-            message = self.create_message_dict(self.letters,self.length,self.hashh,self.first,min(self.first+self.calculate_a(),(math.pow(len(self.letters),self.length))-1))
+        try:
+            self.add_removed_client_packet_to_queue(client_socket)
+        finally:
+            self.clients.remove(client_socket)
+            try:
+                print(get_pretty_ip(client_socket) + " has been disconnected")
+            except OSError:
+                print("Client has been disconnected")
+            client_socket.close()
+
+
+    def add_removed_client_packet_to_queue(self, client_socket):
+        message = self.client_message_cache.pop(client_socket, None)
+
+        if message is None:
+            return
+
+        self.message_queue.appendleft(message)
+
+
+    def total_combinations(self) -> int:
+        return len(self.letters) ** self.length
+
+    def calculate_chunk_size(self) -> int:
+        if not self.clients:
+            return 0
+        total_workers = len(self.clients) * self.packets
+        return max(1, self.total_combinations() // total_workers)
+
+    def create_message(self) -> bytes:
+        if self.message_queue:
+            message = self.message_queue.popleft() # check unrecieved messages(these are bytes so we return early)
+            return message
+        else:
+            total = self.total_combinations()
+            if self.first >= total:
+                return self.EMPTY_MESSAGE_BYTES
+
+            chunk_size = self.calculate_chunk_size()
+            if chunk_size == 0:
+                return self.EMPTY_MESSAGE_BYTES
+
+            end_index = min(self.first + chunk_size - 1, total - 1)
+            message = self.create_message_dict(
+                self.letters, self.length, self.hashh,
+                self.first, end_index
+            )
+            self.first = end_index + 1
+
+        return json.dumps(message).encode()
+
+    def is_finished(self) -> bool:
+        return (
+            self.first >= self.total_combinations()
+            and not self.message_queue
+            and not self.client_message_cache
+        )
 
     @staticmethod
-    def create_message_dict(char,length,hashh,first,last):
-        return {"chars":char, "length":length, "hash":hashh, "first":first,"last":last}
+    def create_message_dict(chars, length: int, hashh: str, first: int, last: int):
+        return { "chars": chars, "length": length, "hash": hashh, "first": first, "last": last }
+
 
 def get_pretty_ip(s: socket.socket):
-    return get_pretty_address(s.getsockname())
+    return get_pretty_address(s.getpeername())
 def get_pretty_address(address: socket._RetAddress):
     return f"{address[0]}:{address[1]}"
 
-        
+
+
+Port=11368
 if __name__ == "__main__":
-    ChatServer(11368).run()
+    print(ChatServer(Port).run())
 
-
-
-#data=client_socket.recv(4096)
-#def handle_message(self, client_socket, message):
-        #if client_socket not in self.names:
-            #name = message or "Anonymous"
-            #self.names[client_socket] = name
-            #print(name, "joined the chat")
-            #self.send_to(client_socket, f"welcome to the chat {name}")
-        #elif message:
-            #full_message = f"{self.names[client_socket]}: {message}"
-            #self.broadcast(full_message, exclude=client_socket)
-
-#if not data:
-          #  self.remove_client(client_socket)
-          #  return
-        #for line in data.decode("utf-8").splitlines():
-            #if client_socket not in self.clients:
-            #    break
-            #self.handle_message(client_socket, line.strip())

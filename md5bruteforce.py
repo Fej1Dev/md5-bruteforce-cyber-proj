@@ -1,7 +1,9 @@
+# REFERENCE FILE
+
 from hashlib import md5
 import string
 
-def bruteforce(haash: str, pass_length: int, allowed_chars: list[str]) -> str:
+def bruteforce(haash: str, pass_length: int, allowed_chars) -> str:
     pass_ar = generate_starting_ar(pass_length)
     latest_check = generate_password_from_ar(pass_ar, allowed_chars)
 
