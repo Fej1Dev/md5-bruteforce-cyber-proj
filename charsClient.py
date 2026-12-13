@@ -41,6 +41,7 @@ class Client:
         self.stop_event = threading.Event()
         #TODO remove stop_event, put the client on a loop to receive from the server indefinitely
         #TODO actually start a thread with the iterations..
+        #TODO send the server back a response with the results: not found = "", found = "{password}"
         
 
     def threadthingy(self, start, end, possible_chars, length, TargetHash): #TODO change name...
