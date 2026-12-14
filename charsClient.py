@@ -5,12 +5,12 @@ from hashlib import md5
 
 
 def convert_to_array(n: int, base: int, length: int) -> list[int]:
-    ar = [0] * length
-    i = length - 1
-    while n > 0:
-        ar[i] = n % base
-        n //= base
-        i -= 1
+    ar = [0] * length # generate and empty array
+    i = length - 1 # start from the last index
+    while n > 0: # loop until n is 0
+        ar[i] = n % base # find the modulo of the number with the base
+        n //= base # divide the number by the base(like dividing by 10 in decimal)
+        i -= 1 # fill the next digit
     return ar
 
 
@@ -22,10 +22,11 @@ def generate_password_from_ar(ar: list[int], chars: list[str]) -> str:
 
 
 def next_pass_ar(ar: list[int], base: int):
-    i = len(ar) - 1
-    while i >= 0:
+    i = len(ar) - 1 
+    while i >= 0: # reverse for loop
         ar[i] += 1
-        if ar[i] < base:
+        # if the cell overloads, set it to 0 and continue to the next higher level cell
+        if ar[i] < base: 
             return
         ar[i] = 0
         i -= 1
@@ -34,8 +35,9 @@ def next_pass_ar(ar: list[int], base: int):
 def crack_md5(start: int, end: int, possible_chars: list[str], length: int, TargetHash: str):
     base = len(possible_chars)
     ar = convert_to_array(start, base, length)
-    for _ in range(start, end + 1):              # end+1 because the server's range is inclusive
-        st = generate_password_from_ar(ar, possible_chars)
+
+    for _ in range(start, end + 1): # end+1 because the server's range is inclusive
+        st = generate_password_from_ar(ar, possible_chars) # convert the base x number to a password
         if md5(st.encode()).hexdigest() == TargetHash:
             return st
         next_pass_ar(ar, base)
@@ -86,13 +88,3 @@ if __name__ == "__main__":
     client = Client(SERVER_IP, SERVER_PORT)
     client.run()
     print("Client finished. This client's result:", client.res)
-
-    # def autobotsrollout(self):
-    #     mid = (self.start + self.end) // 2
-    #     t1 = threading.Thread(target=self.threadthingy, args=(self.start, mid, self.alphabet, self.len, self.Hash))
-    #     t2 = threading.Thread(target=self.threadthingy, args=(mid, self.end, self.alphabet, self.len, self.Hash))
-    #     t1.start()
-    #     t2.start()
-    #     t1.join()
-    #     t2.join()
-    #     return self.res

@@ -9,10 +9,10 @@ def bruteforce(haash: str, pass_length: int, allowed_chars) -> str:
 
     chars_length = len(allowed_chars)
     while md5(latest_check.encode()).hexdigest() != haash:
-        print(latest_check)
+        # print(latest_check)
 
-        if next_pass_ar(pass_ar, chars_length):
-            raise Exception("Couldn't Find Password")
+        # if next_pass_ar(pass_ar, chars_length):
+        #    raise Exception("Couldn't Find Password")
         latest_check = generate_password_from_ar(pass_ar, allowed_chars)
 
     return latest_check

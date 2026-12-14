@@ -2,8 +2,7 @@ import select
 import socket
 import string
 import json
-from collections.abc import Buffer
-from collections import deque, defaultdict
+from collections import deque
 
 class ChatServer:
     EMPTY_MESSAGE_BYTES = b""
@@ -18,19 +17,22 @@ class ChatServer:
         self.server_socket = socket.socket()
         self.server_socket.bind(('', port))
         self.server_socket.listen()
+        print(f"server is listening on port: {port}")
+
         self.clients: list[socket.socket] = []
         self.workless_clients: set[socket.socket] = set()
         self.letters = letters
         self.counter = 0
         self.hashh = hashh
         self.length = length #Password Length
-        self.packets = 10
+        self.packets = 25
         self.message_queue = deque()
         self.first = 0
         self.client_message_cache: dict[socket.socket, bytes] = {}
         self.EMPTY_MESSAGE_BYTES = json.dumps(self.create_message_dict("", 0, "", 0, 0)).encode()
 
         self.result = ""
+        print(f"total password combinations: {self.total_combinations()}")
 
     def run(self) -> str:        
         while True:
@@ -110,6 +112,9 @@ class ChatServer:
             
             try:
                 client_socket.sendall(message)
+
+                self.log_message(message, client_socket)
+
                 self.client_message_cache[client_socket] = message
                 self.workless_clients.remove(client_socket)
             except OSError:
@@ -180,18 +185,29 @@ class ChatServer:
         )
 
     @staticmethod
+    def log_message(message, client_socket):
+        message_dict = json.loads(message.decode())
+        start = message_dict["first"]
+        end = message_dict["last"]
+        print(f"sent {get_pretty_ip(client_socket)} range [{start}, {end}]")
+
+    @staticmethod
     def create_message_dict(chars, length: int, hashh: str, first: int, last: int):
         return { "chars": chars, "length": length, "hash": hashh, "first": first, "last": last }
 
 
 def get_pretty_ip(s: socket.socket):
     return get_pretty_address(s.getpeername())
-def get_pretty_address(address: socket._RetAddress):
+def get_pretty_address(address):
     return f"{address[0]}:{address[1]}"
 
 
 
-Port=11368
+PORT = 11368
 if __name__ == "__main__":
-    print(ChatServer(Port).run())
+    password = 'edca'
+    letters='axvwds"'
+    from hashlib import md5
+    hashh = md5(password.encode()).hexdigest()
+    print(ChatServer(PORT, letters, hashh, len(password)).run())
 
