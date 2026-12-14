@@ -1,53 +1,91 @@
 import socket
 import threading
+import json
 from hashlib import md5
 
-def convert_to_base(a: int, target_base: int, chars: list[str]) -> str:
-    if a == 0:
-        return chars[0]
-    remainders = []
-    while a > 0:
-        remainders.append(a % target_base)
-        a = a // target_base
-    res = ""
-    for i in range(len(remainders) - 1, -1, -1):
-        res += chars[remainders[i]]
-    return res
 
-def crack_md5(start: int, end: int, possible_chars: list[str], length: int, TargetHash: str, stop_event: threading.Event):
+def convert_to_array(n: int, base: int, length: int) -> list[int]:
+    ar = [0] * length
+    i = length - 1
+    while n > 0:
+        ar[i] = n % base
+        n //= base
+        i -= 1
+    return ar
+
+
+def generate_password_from_ar(ar: list[int], chars: list[str]) -> str:
+    pas = ""
+    for i in ar:
+        pas += chars[i]
+    return pas
+
+
+def next_pass_ar(ar: list[int], base: int):
+    i = len(ar) - 1
+    while i >= 0:
+        ar[i] += 1
+        if ar[i] < base:
+            return
+        ar[i] = 0
+        i -= 1
+
+
+def crack_md5(start: int, end: int, possible_chars: list[str], length: int, TargetHash: str):
     base = len(possible_chars)
-    for n in range(start, end):
-        if stop_event.is_set():
-            return None
-        st = convert_to_base(n, base, possible_chars).rjust(length, possible_chars[0]) # this is really slow, TODO convert to base once and iterate like in md5bruteforce.py
+    ar = convert_to_array(start, base, length)
+    for _ in range(start, end + 1):              # end+1 because the server's range is inclusive
+        st = generate_password_from_ar(ar, possible_chars)
         if md5(st.encode()).hexdigest() == TargetHash:
-            stop_event.set()
             return st
+        next_pass_ar(ar, base)
     return None
+
 
 class Client:
     def __init__(self, serverIP, serverPORT):
-        self.my_socket = socket.socket()
-        self.my_socket.connect((serverIP, serverPORT))
-        
-        # Assumes server sends values separated by '|' (e.g., "abc|4|5d414...|0|81")
-        data = self.my_socket.recv(1024).decode().split("|") #TODO switch to json/bitmessage since '|' might be a character in the password
-        self.alphabet = data[0]
-        self.len = int(data[1])
-        self.Hash = data[2]
-        self.start = int(data[3])
-        self.end = int(data[4])
+        self.socket = socket.socket()
+        self.socket.connect((serverIP, serverPORT))
         self.res = None
-        self.stop_event = threading.Event()
-        #TODO remove stop_event, put the client on a loop to receive from the server indefinitely
-        #TODO actually start a thread with the iterations..
-        #TODO send the server back a response with the results: not found = "", found = "{password}"
-        
 
-    def threadthingy(self, start, end, possible_chars, length, TargetHash): #TODO change name...
-        res = crack_md5(start, end, possible_chars, length, TargetHash, self.stop_event)
-        if res is not None:
-            self.res = res
+    def receive_task(self) -> bool:
+        raw = self.socket.recv(1024)
+        if not raw:                       # empty recv means the server closed the connection
+            return False
+        message = json.loads(raw)
+        self.alphabet = message["chars"]
+        self.len = message["length"]
+        self.Hash = message["hash"]
+        self.start = message["first"]
+        self.end = message["last"]
+        return True
+
+    def send_result(self, result: str):
+        message = json.dumps({"result": result})
+        self.socket.sendall(message.encode())
+
+    def crack_and_send(self):
+        self.res = crack_md5(self.start, self.end, self.alphabet, self.len, self.Hash)
+        self.send_result(self.res if self.res is not None else "")
+
+    def run(self):
+        while True:
+            got_task = self.receive_task()
+            if not got_task:
+                break
+            worker = threading.Thread(target=self.crack_and_send)
+            worker.start()
+            worker.join()
+        self.socket.close()
+
+
+SERVER_IP = "127.0.0.1"
+SERVER_PORT = 11368
+
+if __name__ == "__main__":
+    client = Client(SERVER_IP, SERVER_PORT)
+    client.run()
+    print("Client finished. This client's result:", client.res)
 
     # def autobotsrollout(self):
     #     mid = (self.start + self.end) // 2
@@ -58,5 +96,3 @@ class Client:
     #     t1.join()
     #     t2.join()
     #     return self.res
-
-
